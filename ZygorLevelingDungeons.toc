@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: |cffffffffZygor|r |cfff4bf2aLeveling Dungeons|r
+## Notes: Adds optional dungeon steps to the Zygor leveling guides (WoW Forever). Type /zld for options.
+## Version: 1.0.0
+## Dependencies: ZygorGuidesViewerForever
+## SavedVariables: ZygorLevelingDungeonsDB
+
+ZygorLevelingDungeons.lua
