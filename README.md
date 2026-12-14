@@ -18,6 +18,8 @@ Zygor's own guide files are not changed: the add-on adjusts the guide text in me
 
 Endgame dungeons (minimum level 58 and up) are not offered.
 
+Dungeons that make no sense for your faction are skipped: Ruins of Lordaeron, Wailing Caverns and Ragefire Chasm for Alliance; Hall of Thanes and The Stockade for Horde. Hall of Thanes is offered at the end of Darkshore (15-18), since the route then passes through Ironforge.
+
 ## Requirements
 
 - Zygor Guides Viewer (Forever): `ZygorGuidesViewerForever`

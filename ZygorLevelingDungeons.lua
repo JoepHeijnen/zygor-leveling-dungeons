@@ -23,6 +23,15 @@ local ENDGAME_MIN = 58
 -- Voorbeeld:
 --   ["The Deadmines"] = "Leveling Guides\\Redridge & Westfall (19-21)",
 local PLACEMENT = {
+	-- Aan het einde van Darkshore ga je via Ironforge naar Loch Modan: dan kom je langs de ingang.
+	["Hall of Thanes"] = "Leveling Guides\\Darkshore (15-18)",
+}
+
+-- Dungeons die voor een faction niet logisch zijn (te ver weg of in vijandig gebied).
+-- Die worden voor die faction niet aangeboden, ook niet als quest onderweg.
+local FACTION_EXCLUDE = {
+	Alliance = { ["Ruins of Lordaeron"] = true, ["Wailing Caverns"] = true, ["Ragefire Chasm"] = true },
+	Horde = { ["Hall of Thanes"] = true, ["The Stockade"] = true },
 }
 
 -- Zone(s) waar de dungeon ligt. Als er rond het juiste level een leveling-guide
@@ -162,6 +171,7 @@ end
 
 local function collect()
 	local leveling, dungeons, questguides = {}, {}, {}
+	local exclude = FACTION_EXCLUDE[UnitFactionGroup("player") or ""] or {}
 
 	for _, guide in ipairs(ZGV.registeredguides) do
 		local title = guide.title
@@ -185,7 +195,7 @@ local function collect()
 				local name, a, b = dname:match("^(.-) %((%d+)%-(%d+)%)$")
 				if name then
 					a, b = tonumber(a), tonumber(b)
-					if a < ENDGAME_MIN then
+					if a < ENDGAME_MIN and not exclude[name] then
 						table.insert(dungeons, { guide = guide, name = name, minlevel = a, maxlevel = b, key = norm(name) })
 					end
 				end
@@ -199,7 +209,7 @@ local function collect()
 		for _, d in ipairs(dungeons) do
 			if d.key == norm(extra.name) then known = true end
 		end
-		if not known then
+		if not known and not exclude[extra.name] then
 			table.insert(dungeons, { name = extra.name, minlevel = extra.minlevel, maxlevel = extra.maxlevel,
 				key = norm(extra.name), entrance = extra.entrance, tip = extra.tip })
 		end
