@@ -733,6 +733,58 @@ frame:SetScript("OnEvent", function(self, event, name)
 	self:UnregisterEvent("ADDON_LOADED")
 end)
 
+-- Wat slaat deze guide nu over? Quests die je al gedaan hebt tellen niet mee:
+-- die zou je toch niet meer doen.
+-- Geeft terug: aantal verborgen stappen, lijst met "Questnaam (level)".
+local function skippedin(guide)
+	local names, seen, hiddensteps = {}, {}, 0
+	for _, step in ipairs(guide.steps or {}) do
+		local ids = step.condition_visible_raw and step.condition_visible_raw:match("ZLD_Step%(([%d,]+)%)")
+		if ids then
+			local list, open = {}, false
+			for n in ids:gmatch("%d+") do
+				n = tonumber(n)
+				list[#list + 1] = n
+				if not questdone(n) then open = true end
+			end
+			if open and not ZLD_Step(unpack(list)) then hiddensteps = hiddensteps + 1 end
+		end
+		for _, goal in ipairs(step.goals or {}) do
+			local id = goal.questid
+			if id and not seen[id] and goal.condition_visible_raw and goal.condition_visible_raw:find("ZLD_Q", 1, true)
+				and not questdone(id) and not ZLD_Q(id) then
+				seen[id] = true
+				local q = goal.quest
+				local title = type(q) == "table" and q.title or q or ("#" .. id)
+				names[#names + 1] = ("%s (%s)"):format(title, tostring(ZLD_QuestLevels[id] or "?"))
+			end
+		end
+	end
+	return hiddensteps, names
+end
+
+-- Melding in de chat: één regel per guide, en opnieuw na een level-up.
+-- Alleen als er echt iets wordt overgeslagen.
+local announced
+local function announce()
+	if ZGV.startups or not ZGV.RevChains then return end
+	local db = ZygorLevelingDungeonsDB
+	if db and db.skiplow == false then return end
+	local guide = ZGV.CurrentGuide
+	if not guide or not guide.steps then return end
+	local key = guide.title .. "@" .. (UnitLevel("player") or 0)
+	if key == announced then return end
+	announced = key
+	if not guide.title:lower():find("leveling", 1, true) then return end
+	local hiddensteps, names = skippedin(guide)
+	if hiddensteps > 0 or #names > 0 then
+		print(PREFIX .. ("%d steps (%d quests) skipped in %s because they are too low for your level. Type /zld skipped for the list.")
+			:format(hiddensteps, #names, guide.title_short or guide.title))
+	end
+end
+
+C_Timer.NewTicker(3, announce)
+
 SLASH_ZYGORLEVELINGDUNGEONS1 = "/zld"
 SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
 	msg = (msg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
@@ -758,6 +810,7 @@ SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
 		print(PREFIX .. ("%d places where you can pick up a dungeon quest along the way (/zld pickups)."):format(#ZLD_Pickups))
 	elseif msg == "skip on" or msg == "skip off" then
 		db.skiplow = (msg == "skip on")
+		announced = nil
 		print(PREFIX .. "skipping quests that are too low for your level is " .. (db.skiplow and ON or OFF) .. ".")
 		refresh()
 	elseif msg:match("^skip %d+$") then
@@ -766,6 +819,7 @@ SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
 			print(PREFIX .. "choose a number from 3 to 15.")
 		else
 			db.skipdiff = n
+			announced = nil
 			db.skiplow = true
 			print(PREFIX .. ("quests are skipped when your level is %d or more above the quest level."):format(n))
 			refresh()
@@ -788,25 +842,7 @@ SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
 	elseif msg == "skipped" or msg == "overgeslagen" then
 		local guide = ZGV.CurrentGuide
 		if not guide or not guide.steps then print(PREFIX .. "no guide loaded.") return end
-		local names, seen, hiddensteps = {}, {}, 0
-		for _, step in ipairs(guide.steps) do
-			local ids = step.condition_visible_raw and step.condition_visible_raw:match("ZLD_Step%(([%d,]+)%)")
-			if ids then
-				local list = {}
-				for n in ids:gmatch("%d+") do list[#list + 1] = tonumber(n) end
-				if not ZLD_Step(unpack(list)) then hiddensteps = hiddensteps + 1 end
-			end
-			for _, goal in ipairs(step.goals or {}) do
-				local id = goal.questid
-				if id and not seen[id] and goal.condition_visible_raw and goal.condition_visible_raw:find("ZLD_Q", 1, true)
-					and not ZLD_Q(id) then
-					seen[id] = true
-					local q = goal.quest
-					local title = type(q) == "table" and q.title or q or ("#" .. id)
-					names[#names + 1] = ("%s (%s)"):format(title, tostring(ZLD_QuestLevels[id] or "?"))
-				end
-			end
-		end
+		local hiddensteps, names = skippedin(guide)
 		print(PREFIX .. ("%s: %d steps and %d quests skipped for your level."):format(guide.title_short or guide.title, hiddensteps, #names))
 		for i, n in ipairs(names) do print("  " .. n) end
 	elseif msg == "pickups" or msg == "onderweg" then

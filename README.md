@@ -16,6 +16,7 @@ Dungeons and rested XP make you level faster than the guide expects. The add-on 
 - Steps with something else that matters (flight path, inn, training, buying, hearthstone, level-up) stay.
 - Your place in the guide does not change. Nothing is skipped until Zygor has finished loading.
 - After a level-up the route is checked again.
+- When a leveling guide skips something, the chat says so once per guide (and again after a level-up), for example: "14 steps (6 quests) skipped in Ashenvale & Stonetalon Mountains (22-24) because they are too low for your level." Quests you have already done do not count.
 
 Quest levels come from QuestieDB (GPL-3.0): the WoW Forever quest XP data, Classic plus in-game traces. They are baked into `ZLD_QuestLevels.lua`, so QuestieDB is not needed.
 

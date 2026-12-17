@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: |cffffffffZygor|r |cfff4bf2aLeveling Dungeons|r
 ## Notes: Adds optional dungeon steps to the Zygor leveling guides and skips quests that are too low for your level (WoW Forever). Type /zld for options.
-## Version: 1.1.0
+## Version: 1.1.1
 ## Dependencies: ZygorGuidesViewerForever
 ## SavedVariables: ZygorLevelingDungeonsDB
 
