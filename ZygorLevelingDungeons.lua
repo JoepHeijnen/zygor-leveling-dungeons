@@ -499,13 +499,186 @@ local function injectpickups(offers, leveling)
 	end
 end
 
+-- Te lage quests automatisch overslaan --------------------------------------------
+-- Een quest wordt verborgen (met de stappen om hem te doen) als hij te laag is voor je
+-- level. Daarbij telt het hoogste level van de hele keten die erop volgt: een lage quest
+-- die toegang geeft tot een quest die nog wel de moeite is, blijft staan.
+-- Quests die in je log staan, blijven altijd zichtbaar.
+
+-- Standaard: overslaan als je level minstens zoveel hoger is dan het questlevel.
+-- 7 = je zou nog 60% of minder van de quest-XP krijgen (ongeveer wat de game grijs kleurt).
+local SKIP_DIFF = 7
+
+local chainmax = {}
+
+-- Hoogste bekende level in de keten vanaf deze quest (de quest zelf meegerekend).
+-- Vervolgquests zonder bekend level tellen niet mee (vaak quests van de andere faction
+-- of quests die op Forever niet bestaan); hun eigen vervolgquests wel.
+-- Geeft 0 als er niets bekend is.
+local function chainlevel(id, depth)
+	if chainmax[id] then return chainmax[id] end
+	local lev = ZLD_QuestLevels[id] or 0
+	chainmax[id] = lev  -- tegen kringen in de ketendata
+	local f = depth < 12 and ZGV.RevChains and ZGV.RevChains[id]
+	if f then
+		if type(f) ~= "table" then f = { f } end
+		for _, n in pairs(f) do
+			n = tonumber(n)
+			if n then
+				local m = chainlevel(n, depth + 1)
+				if m > lev then lev = m end
+			end
+		end
+	end
+	chainmax[id] = lev
+	return lev
+end
+
+local function maxchainlevel(id)
+	if not ZLD_QuestLevels[id] then return 999 end  -- level van de quest zelf onbekend: nooit overslaan
+	return chainlevel(id, 0)
+end
+
+local function inlog(id)
+	local q = ZGV.questsbyid and ZGV.questsbyid[id]
+	if q and q.inlog then return true end
+	if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then
+		return (C_QuestLog.GetLogIndexForQuestID(id) or 0) > 0
+	end
+	return false
+end
+
+-- Moet deze quest getoond worden? (wordt aangeroepen vanuit |only if in de guide)
+function ZLD_Q(id)
+	local db = ZygorLevelingDungeonsDB
+	if db and db.skiplow == false then return true end
+	-- Zolang Zygor nog opstart (ketendata half geladen), niets verbergen.
+	if ZGV.startups or not ZGV.RevChains then return true end
+	if inlog(id) then return true end
+	local diff = (db and db.skipdiff) or SKIP_DIFF
+	return (UnitLevel("player") or 1) - maxchainlevel(id, 0) < diff
+end
+
+-- Een stap blijft staan zolang minstens één van zijn quests nog getoond wordt.
+function ZLD_Step(...)
+	for i = 1, select("#", ...) do
+		if ZLD_Q(select(i, ...)) then return true end
+	end
+	return false
+end
+
+-- Stappen met eigen logica laten we helemaal met rust.
+local SKIP_UNTOUCHED = { ["if"] = true, ["local"] = true, run = true, linked = true, linkedhidden = true,
+	defaultfor = true, talknpcs = true, turninany = true, ["else"] = true, ["elseif"] = true, ["end"] = true }
+-- In een quest-stap zijn de andere regels (talk, goto, kill, click, use, collect |n, tekst)
+-- uitleg bij die quest en verdwijnen ze mee. Behalve regels die los van de quest belangrijk zijn:
+local KEEPWORDS = { fpath = true, home = true, ding = true, level = true, learn = true, learnspell = true,
+	learnpet = true, learnmount = true, trainer = true, buy = true, bank = true, equip = true, confirm = true,
+	skill = true, skillmax = true, openskill = true, hardcore = true, fly = true, hearth = true, rep = true }
+-- Parameters of woorden die een regel belangrijk maken, los van de quest.
+local KEEPPARAMS = { "|confirm", "|ding", "|loadguide", "|fpath", "|home", "|havebuff", "|nobuff", "|learn", "|skill",
+	"Hearthstone##" }
+
+-- Voeg een voorwaarde toe aan een regel; een bestaande "|only if" wordt gecombineerd.
+local function addcond(line, cond)
+	local pre, old, post = line:match("^(.-)|only if ([^|]-)%s*(|.*)$")
+	if not pre then
+		pre, old = line:match("^(.-)|only if (.-)%s*$")
+		post = ""
+	end
+	if pre then
+		if old == "default" or old == "ditto" then return line end  -- speciale Zygor-waarden
+		return pre .. "|only if " .. cond .. " and (" .. old .. ")" .. (post ~= "" and (" " .. post) or "")
+	end
+	return line .. " |only if " .. cond
+end
+
+local function questref(line)
+	local id = line:match("^%s*accept [^|]-##(%d+)") or line:match("^%s*turnin [^|]-##(%d+)")
+		or line:match("|q (%d+)")
+	return id and tonumber(id)
+end
+
+ZLD_SkipStats = { guides = 0, steps = 0, goals = 0 }
+
+local function injectskips(leveling)
+	for _, l in ipairs(leveling) do
+		local guide = l.guide
+		if type(guide.rawdata) == "string" and not (guide.parsed or guide.steps) then
+			local lines = splitlines(guide.rawdata)
+			local steps = splitsteps(lines)
+			local extra = {}  -- [regelnummer] = toe te voegen stapregel
+			local changed = false
+			for _, st in ipairs(steps) do
+				local untouched, hideable, ids, seen, steponly = false, true, {}, {}, nil
+				for i = st.first + 1, st.last do
+					local word = lines[i]:match("^%s*([%a_]+)")
+					if word and SKIP_UNTOUCHED[word] then untouched = true break end
+				end
+				if not untouched then
+					for i = st.first + 1, st.last do
+						local line = lines[i]
+						if line:match("^%s*|only if ") then
+							steponly = i
+						elseif line:match("^%s*$") or line:match("^%s*|") or line:match("^%s*//") then
+							-- leeg, stap-parameter of commentaar
+						else
+							local id = questref(line)
+							if id then
+								if line:find("|only if default", 1, true) or line:find("|only if ditto", 1, true) then
+									hideable = false
+								else
+									lines[i] = addcond(line, ("ZLD_Q(%d)"):format(id))
+									ZLD_SkipStats.goals = ZLD_SkipStats.goals + 1
+									changed = true
+								end
+								if not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+							else
+								local word = line:match("^%s*(%l+)")
+								local keep = word and KEEPWORDS[word]
+								if not keep then
+									for _, p in ipairs(KEEPPARAMS) do
+										if line:find(p, 1, true) then keep = true break end
+									end
+								end
+								if keep then hideable = false end
+							end
+						end
+					end
+					if hideable and #ids > 0 then
+						local cond = ("ZLD_Step(%s)"):format(table.concat(ids, ","))
+						if steponly then
+							lines[steponly] = addcond(lines[steponly], cond)
+						else
+							extra[st.last] = "|only if " .. cond
+						end
+						ZLD_SkipStats.steps = ZLD_SkipStats.steps + 1
+						changed = true
+					end
+				end
+			end
+			if changed then
+				local out = {}
+				for i, line in ipairs(lines) do
+					out[#out + 1] = line
+					if extra[i] then out[#out + 1] = extra[i] end
+				end
+				guide.rawdata = table.concat(out, "\n")
+				ZLD_SkipStats.guides = ZLD_SkipStats.guides + 1
+			end
+		end
+	end
+end
+
 -- Inbouwen in de leveling-guides -------------------------------------------------
 
 ZLD_Placements = {}  -- voor /zld lijst
 
 local function inject()
 	local leveling, dungeons, questguides = collect()
-	if #leveling == 0 or #dungeons == 0 then return end
+	if #leveling == 0 then return end
+	injectskips(leveling)
+	if #dungeons == 0 then return end
 
 	local offers = buildoffers(dungeons, questguides)
 	injectpickups(offers, leveling)
@@ -541,18 +714,24 @@ inject()
 
 -- Opslag en slash-commando -------------------------------------------------------
 
+local function refresh()
+	if ZGV.UpdateFrame then ZGV:UpdateFrame(true) end
+end
+
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_LEVEL_UP")
 frame:SetScript("OnEvent", function(self, event, name)
+	if event == "PLAYER_LEVEL_UP" then
+		-- Na een level-up de route direct opnieuw laten bekijken (UnitLevel loopt even achter).
+		C_Timer.After(1, refresh)
+		return
+	end
 	if name ~= ADDON then return end
 	ZygorLevelingDungeonsDB = ZygorLevelingDungeonsDB or {}
 	if ZygorLevelingDungeonsDB.enabled == nil then ZygorLevelingDungeonsDB.enabled = true end
 	self:UnregisterEvent("ADDON_LOADED")
 end)
-
-local function refresh()
-	if ZGV.UpdateFrame then ZGV:UpdateFrame(true) end
-end
 
 SLASH_ZYGORLEVELINGDUNGEONS1 = "/zld"
 SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
@@ -577,6 +756,59 @@ SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
 			print(("  %s (%d-%d) -> %s"):format(p.offer.name, p.offer.minlevel, p.offer.maxlevel, p.guide.title_short))
 		end
 		print(PREFIX .. ("%d places where you can pick up a dungeon quest along the way (/zld pickups)."):format(#ZLD_Pickups))
+	elseif msg == "skip on" or msg == "skip off" then
+		db.skiplow = (msg == "skip on")
+		print(PREFIX .. "skipping quests that are too low for your level is " .. (db.skiplow and ON or OFF) .. ".")
+		refresh()
+	elseif msg:match("^skip %d+$") then
+		local n = tonumber(msg:match("%d+"))
+		if n < 3 or n > 15 then
+			print(PREFIX .. "choose a number from 3 to 15.")
+		else
+			db.skipdiff = n
+			db.skiplow = true
+			print(PREFIX .. ("quests are skipped when your level is %d or more above the quest level."):format(n))
+			refresh()
+		end
+	elseif msg:match("^q %d+$") then
+		local id = tonumber(msg:match("%d+"))
+		print(PREFIX .. ("quest %d: level %s, chain up to %s, in log: %s, done: %s -> %s"):format(id,
+			tostring(ZLD_QuestLevels[id] or "?"), tostring(maxchainlevel(id, 0)), tostring(inlog(id)),
+			tostring(questdone(id)), ZLD_Q(id) and "|cff00ff00shown|r" or "|cffff4400skipped|r"))
+		local f = ZGV.RevChains and ZGV.RevChains[id]
+		if f then
+			if type(f) ~= "table" then f = { f } end
+			local t = {}
+			for _, n in pairs(f) do
+				n = tonumber(n)
+				if n then t[#t + 1] = ("%d(%s)"):format(n, tostring(ZLD_QuestLevels[n] or "?")) end
+			end
+			print("  follow-ups: " .. table.concat(t, " "))
+		end
+	elseif msg == "skipped" or msg == "overgeslagen" then
+		local guide = ZGV.CurrentGuide
+		if not guide or not guide.steps then print(PREFIX .. "no guide loaded.") return end
+		local names, seen, hiddensteps = {}, {}, 0
+		for _, step in ipairs(guide.steps) do
+			local ids = step.condition_visible_raw and step.condition_visible_raw:match("ZLD_Step%(([%d,]+)%)")
+			if ids then
+				local list = {}
+				for n in ids:gmatch("%d+") do list[#list + 1] = tonumber(n) end
+				if not ZLD_Step(unpack(list)) then hiddensteps = hiddensteps + 1 end
+			end
+			for _, goal in ipairs(step.goals or {}) do
+				local id = goal.questid
+				if id and not seen[id] and goal.condition_visible_raw and goal.condition_visible_raw:find("ZLD_Q", 1, true)
+					and not ZLD_Q(id) then
+					seen[id] = true
+					local q = goal.quest
+					local title = type(q) == "table" and q.title or q or ("#" .. id)
+					names[#names + 1] = ("%s (%s)"):format(title, tostring(ZLD_QuestLevels[id] or "?"))
+				end
+			end
+		end
+		print(PREFIX .. ("%s: %d steps and %d quests skipped for your level."):format(guide.title_short or guide.title, hiddensteps, #names))
+		for i, n in ipairs(names) do print("  " .. n) end
 	elseif msg == "pickups" or msg == "onderweg" then
 		print(PREFIX .. "dungeon quests you can pick up along the way:")
 		for _, p in ipairs(ZLD_Pickups) do
@@ -584,8 +816,13 @@ SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
 		end
 	else
 		print(PREFIX .. "status: " .. (db.enabled == false and OFF or ON)
-			.. ", pickups along the way: " .. (db.pickups == false and OFF or ON))
+			.. ", pickups along the way: " .. (db.pickups == false and OFF or ON)
+			.. ", skip low quests: " .. (db.skiplow == false and OFF or (ON .. (" (%d+ levels)"):format(db.skipdiff or SKIP_DIFF))))
+		print(("  %d quest lines in %d leveling guides follow your level."):format(ZLD_SkipStats.goals, ZLD_SkipStats.guides))
 		print("  /zld on | off            - show or hide all dungeon steps")
+		print("  /zld skip on | off       - skip quests that are too low for your level")
+		print("  /zld skip <number>       - how many levels above a quest before it is skipped (default 7)")
+		print("  /zld skipped             - which quests the current guide skips for your level")
 		print("  /zld pickups on | off    - pick up dungeon quests along the way")
 		print("  /zld list                - where each dungeon is offered")
 		print("  /zld pickups             - where you can pick up dungeon quests along the way")
