@@ -506,18 +506,25 @@ end
 -- Quests die in je log staan, blijven altijd zichtbaar.
 
 -- Standaard: overslaan als je level minstens zoveel hoger is dan het questlevel.
--- 7 = je zou nog 60% of minder van de quest-XP krijgen (ongeveer wat de game grijs kleurt).
-local SKIP_DIFF = 7
+-- 6 = je zou nog 80% of minder van de quest-XP krijgen; tot en met 5 levels verschil krijg je de volle XP.
+local SKIP_DIFF = 6
+
+-- Quests die ergens in een leveling-guide staan (accept, turnin of |q), gevuld door injectskips.
+local GUIDEQUESTS = {}
+local guidequestcount = 0
 
 local chainmax = {}
 
 -- Hoogste bekende level in de keten vanaf deze quest (de quest zelf meegerekend).
 -- Vervolgquests zonder bekend level tellen niet mee (vaak quests van de andere faction
 -- of quests die op Forever niet bestaan); hun eigen vervolgquests wel.
+-- Vervolgquests die in geen enkele leveling-guide staan, tellen ook niet mee (hun eigen
+-- vervolgquests wel): de guide stuurt je er nooit heen, dus ze houden een keten niet zichtbaar.
 -- Geeft 0 als er niets bekend is.
 local function chainlevel(id, depth)
 	if chainmax[id] then return chainmax[id] end
-	local lev = ZLD_QuestLevels[id] or 0
+	local counts = guidequestcount == 0 or GUIDEQUESTS[id]
+	local lev = counts and ZLD_QuestLevels[id] or 0
 	chainmax[id] = lev  -- tegen kringen in de ketendata
 	local f = depth < 12 and ZGV.RevChains and ZGV.RevChains[id]
 	if f then
@@ -536,7 +543,7 @@ end
 
 local function maxchainlevel(id)
 	if not ZLD_QuestLevels[id] then return 999 end  -- level van de quest zelf onbekend: nooit overslaan
-	return chainlevel(id, 0)
+	return math.max(ZLD_QuestLevels[id], chainlevel(id, 0))
 end
 
 local function inlog(id)
@@ -604,6 +611,11 @@ ZLD_SkipStats = { guides = 0, steps = 0, goals = 0 }
 local function injectskips(leveling)
 	for _, l in ipairs(leveling) do
 		local guide = l.guide
+		if type(guide.rawdata) == "string" then
+			for id in guide.rawdata:gmatch("accept [^|\n]-##(%d+)") do GUIDEQUESTS[tonumber(id)] = true end
+			for id in guide.rawdata:gmatch("turnin [^|\n]-##(%d+)") do GUIDEQUESTS[tonumber(id)] = true end
+			for id in guide.rawdata:gmatch("|q (%d+)") do GUIDEQUESTS[tonumber(id)] = true end
+		end
 		if type(guide.rawdata) == "string" and not (guide.parsed or guide.steps) then
 			local lines = splitlines(guide.rawdata)
 			local steps = splitsteps(lines)
@@ -678,6 +690,7 @@ local function inject()
 	local leveling, dungeons, questguides = collect()
 	if #leveling == 0 then return end
 	injectskips(leveling)
+	for _ in pairs(GUIDEQUESTS) do guidequestcount = guidequestcount + 1 end
 	if #dungeons == 0 then return end
 
 	local offers = buildoffers(dungeons, questguides)
@@ -730,6 +743,11 @@ frame:SetScript("OnEvent", function(self, event, name)
 	if name ~= ADDON then return end
 	ZygorLevelingDungeonsDB = ZygorLevelingDungeonsDB or {}
 	if ZygorLevelingDungeonsDB.enabled == nil then ZygorLevelingDungeonsDB.enabled = true end
+	-- 1.1.2: standaardgrens van 7 naar 6. Een opgeslagen 7 (de oude standaard) gaat eenmalig mee.
+	if not ZygorLevelingDungeonsDB.skipdiff6 then
+		if ZygorLevelingDungeonsDB.skipdiff == 7 then ZygorLevelingDungeonsDB.skipdiff = SKIP_DIFF end
+		ZygorLevelingDungeonsDB.skipdiff6 = true
+	end
 	self:UnregisterEvent("ADDON_LOADED")
 end)
 
@@ -857,7 +875,7 @@ SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
 		print(("  %d quest lines in %d leveling guides follow your level."):format(ZLD_SkipStats.goals, ZLD_SkipStats.guides))
 		print("  /zld on | off            - show or hide all dungeon steps")
 		print("  /zld skip on | off       - skip quests that are too low for your level")
-		print("  /zld skip <number>       - how many levels above a quest before it is skipped (default 7)")
+		print("  /zld skip <number>       - how many levels above a quest before it is skipped (default 6)")
 		print("  /zld skipped             - which quests the current guide skips for your level")
 		print("  /zld pickups on | off    - pick up dungeon quests along the way")
 		print("  /zld list                - where each dungeon is offered")

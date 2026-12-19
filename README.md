@@ -10,8 +10,8 @@ Zygor's own guide files are not changed: the add-on adjusts the guide text in me
 
 Dungeons and rested XP make you level faster than the guide expects. The add-on then skips, automatically, the quests that are too low for your level, together with the steps that only lead to them:
 
-- A quest is skipped when your level is 7 or more above the quest level (you would get 60% or less of its XP). Change this with `/zld skip <number>`.
-- The highest level in the quest chain that follows counts: a low quest that unlocks a quest that is still worth doing is kept.
+- A quest is skipped when your level is 6 or more above the quest level (you would get 80% or less of its XP; up to 5 levels you get full XP). Change this with `/zld skip <number>`.
+- The highest level in the quest chain that follows counts: a low quest that unlocks a quest that is still worth doing is kept. Follow-up quests that no leveling guide does are not counted.
 - Quests in your quest log are always shown.
 - Steps with something else that matters (flight path, inn, training, buying, hearthstone, level-up) stay.
 - Your place in the guide does not change. Nothing is skipped until Zygor has finished loading.
@@ -27,7 +27,7 @@ Quest levels come from QuestieDB (GPL-3.0): the WoW Forever quest XP data, Class
 | `/zld` | Show the status and the commands |
 | `/zld on` / `/zld off` | Show or hide all dungeon steps |
 | `/zld skip on` / `/zld skip off` | Skip quests that are too low for your level, or not |
-| `/zld skip <number>` | How many levels above a quest before it is skipped (3-15, default 7) |
+| `/zld skip <number>` | How many levels above a quest before it is skipped (3-15, default 6) |
 | `/zld skipped` | Which quests the current guide skips for your level |
 | `/zld q <questID>` | Why a quest is shown or skipped (level, chain, quest log) |
 | `/zld pickups on` / `/zld pickups off` | Pick up dungeon quests along the way, or not |
