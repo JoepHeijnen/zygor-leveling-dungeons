@@ -12,6 +12,8 @@ Dungeons and rested XP make you level faster than the guide expects. The add-on 
 
 - A quest is skipped when your level is 6 or more above the quest level (you would get 80% or less of its XP; up to 5 levels you get full XP). Change this with `/zld skip <number>`.
 - The highest level in the quest chain that follows counts: a low quest that unlocks a quest that is still worth doing is kept. Follow-up quests that no leveling guide does are not counted.
+- Zygor has no chain data for WoW Forever's own quests, so the add-on also reads chains from the guides: a `turnin A` directly followed by `accept B` in the same step means B follows A.
+- A WoW Forever quest whose start of the chain you never did (skipped, or not done and not in your log) is skipped too, so the guide does not send you to an NPC who has nothing for you. Example: when *Return the Statuette* in Wetlands was skipped, the steps for *A Friend of the Family* and *The Shamed Lieutenant* are skipped as well.
 - Quests in your quest log are always shown.
 - Steps with something else that matters (flight path, inn, training, buying, hearthstone, level-up) stay.
 - Your place in the guide does not change. Nothing is skipped until Zygor has finished loading.

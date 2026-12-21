@@ -515,6 +515,57 @@ local guidequestcount = 0
 
 local chainmax = {}
 
+-- Ketens afgeleid uit de leveling-guides zelf, voor quests waar Zygor geen ketendata
+-- voor heeft (zoals de eigen Forever-quests, bv. Return the Statuette -> A Friend of the
+-- Family -> The Shamed Lieutenant). In Zygor-guides staat een vervolgquest vrijwel altijd
+-- als "turnin A" met direct daarna "accept B" in dezelfde stap.
+-- GUIDENEXT[A] = { B, ... } (vervolgquests), GUIDEPREV[B] = { A, ... } (voorgangers).
+local GUIDENEXT, GUIDEPREV = {}, {}
+
+local function addlink(t, k, v)
+	local l = t[k]
+	if not l then t[k] = { v } return end
+	for _, x in ipairs(l) do if x == v then return end end
+	l[#l + 1] = v
+end
+
+local function guidechains(rawdata)
+	local last  -- vorige quest-regel in deze stap: { kind = "turnin"/"accept", id = n }
+	for line in (rawdata .. "\n"):gmatch("(.-)\r?\n") do
+		if line:match("^%s*step%s*$") then
+			last = nil
+		else
+			local kind, id = line:match("^%s*(turnin) [^|]-##(%d+)")
+			if not kind then kind, id = line:match("^%s*(accept) [^|]-##(%d+)") end
+			if kind then
+				id = tonumber(id)
+				-- Regels met een eigen voorwaarde (ras, class, ...) zijn geen betrouwbare koppeling.
+				local plain = not line:find("|only if", 1, true)
+				if kind == "accept" and plain and last and last.kind == "turnin" and last.plain and last.id ~= id then
+					addlink(GUIDENEXT, last.id, id)
+					addlink(GUIDEPREV, id, last.id)
+				end
+				last = { kind = kind, id = id, plain = plain }
+			end
+		end
+	end
+end
+
+-- Vervolgquests volgens Zygor plus volgens de guides.
+local function followups(id)
+	local list = {}
+	local f = ZGV.RevChains and ZGV.RevChains[id]
+	if f then
+		if type(f) ~= "table" then f = { f } end
+		for _, n in pairs(f) do
+			n = tonumber(n)
+			if n then list[#list + 1] = n end
+		end
+	end
+	for _, n in ipairs(GUIDENEXT[id] or {}) do list[#list + 1] = n end
+	return list
+end
+
 -- Hoogste bekende level in de keten vanaf deze quest (de quest zelf meegerekend).
 -- Vervolgquests zonder bekend level tellen niet mee (vaak quests van de andere faction
 -- of quests die op Forever niet bestaan); hun eigen vervolgquests wel.
@@ -526,15 +577,10 @@ local function chainlevel(id, depth)
 	local counts = guidequestcount == 0 or GUIDEQUESTS[id]
 	local lev = counts and ZLD_QuestLevels[id] or 0
 	chainmax[id] = lev  -- tegen kringen in de ketendata
-	local f = depth < 12 and ZGV.RevChains and ZGV.RevChains[id]
-	if f then
-		if type(f) ~= "table" then f = { f } end
-		for _, n in pairs(f) do
-			n = tonumber(n)
-			if n then
-				local m = chainlevel(n, depth + 1)
-				if m > lev then lev = m end
-			end
+	if depth < 12 then
+		for _, n in ipairs(followups(id)) do
+			local m = chainlevel(n, depth + 1)
+			if m > lev then lev = m end
 		end
 	end
 	chainmax[id] = lev
@@ -555,6 +601,25 @@ local function inlog(id)
 	return false
 end
 
+-- Eigen WoW Forever-quests hebben ID's vanaf hier; Classic-quests zitten ver daaronder.
+local FOREVER_QUESTS = 20000
+
+-- Mist de voorganger van deze quest? Alleen voor eigen Forever-quests waar Zygor geen
+-- ketendata voor heeft: dan tellen de voorgangers uit de guides. (Voor Classic-quests
+-- zijn de ketens van Zygor betrouwbaar, en daar is "turnin A, accept B" vaak toeval:
+-- bv. Down the Coast staat direct na The Shamed Lieutenant, maar heeft die niet nodig.)
+-- De quest is te krijgen als minstens één voorganger gedaan is of in je log staat.
+-- Zo verdwijnt de rest van een keten waarvan het begin is overgeslagen (of nooit gedaan),
+-- in plaats van je naar een NPC te sturen die niets voor je heeft.
+local function missingprereq(id)
+	local prev = GUIDEPREV[id]
+	if not prev or id < FOREVER_QUESTS or (ZGV.Chains and ZGV.Chains[id]) then return false end
+	for _, p in ipairs(prev) do
+		if questdone(p) or inlog(p) then return false end
+	end
+	return true
+end
+
 -- Moet deze quest getoond worden? (wordt aangeroepen vanuit |only if in de guide)
 function ZLD_Q(id)
 	local db = ZygorLevelingDungeonsDB
@@ -562,6 +627,7 @@ function ZLD_Q(id)
 	-- Zolang Zygor nog opstart (ketendata half geladen), niets verbergen.
 	if ZGV.startups or not ZGV.RevChains then return true end
 	if inlog(id) then return true end
+	if missingprereq(id) and not questdone(id) then return false end
 	local diff = (db and db.skipdiff) or SKIP_DIFF
 	return (UnitLevel("player") or 1) - maxchainlevel(id, 0) < diff
 end
@@ -615,6 +681,7 @@ local function injectskips(leveling)
 			for id in guide.rawdata:gmatch("accept [^|\n]-##(%d+)") do GUIDEQUESTS[tonumber(id)] = true end
 			for id in guide.rawdata:gmatch("turnin [^|\n]-##(%d+)") do GUIDEQUESTS[tonumber(id)] = true end
 			for id in guide.rawdata:gmatch("|q (%d+)") do GUIDEQUESTS[tonumber(id)] = true end
+			guidechains(guide.rawdata)
 		end
 		if type(guide.rawdata) == "string" and not (guide.parsed or guide.steps) then
 			local lines = splitlines(guide.rawdata)
@@ -847,15 +914,14 @@ SlashCmdList.ZYGORLEVELINGDUNGEONS = function(msg)
 		print(PREFIX .. ("quest %d: level %s, chain up to %s, in log: %s, done: %s -> %s"):format(id,
 			tostring(ZLD_QuestLevels[id] or "?"), tostring(maxchainlevel(id, 0)), tostring(inlog(id)),
 			tostring(questdone(id)), ZLD_Q(id) and "|cff00ff00shown|r" or "|cffff4400skipped|r"))
-		local f = ZGV.RevChains and ZGV.RevChains[id]
-		if f then
-			if type(f) ~= "table" then f = { f } end
+		local f = followups(id)
+		if #f > 0 then
 			local t = {}
-			for _, n in pairs(f) do
-				n = tonumber(n)
-				if n then t[#t + 1] = ("%d(%s)"):format(n, tostring(ZLD_QuestLevels[n] or "?")) end
-			end
+			for _, n in ipairs(f) do t[#t + 1] = ("%d(%s)"):format(n, tostring(ZLD_QuestLevels[n] or "?")) end
 			print("  follow-ups: " .. table.concat(t, " "))
+		end
+		if missingprereq(id) then
+			print("  needs one of these first (not done, not in log): " .. table.concat(GUIDEPREV[id], " "))
 		end
 	elseif msg == "skipped" or msg == "overgeslagen" then
 		local guide = ZGV.CurrentGuide
